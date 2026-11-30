@@ -526,41 +526,261 @@ function parseInput(text) {
   };
 }
 
-// Bảng quy tắc phân loại tĩnh (khởi tạo 1 lần duy nhất, tránh compile lại Regex)
+// Ranh giới từ chuẩn hỗ trợ đầy đủ ký tự tiếng Việt có dấu (tránh lỗi substring như 'xăng' dính 'ăn', 'gemini' dính 'em')
+const VN_WORD_L = '(?:^|[^a-zA-Z0-9\\u00C0-\\u024F\\u1E00-\\u1EFF])';
+const VN_WORD_R = '(?=$|[^a-zA-Z0-9\\u00C0-\\u024F\\u1E00-\\u1EFF])';
+
+function buildWordRegex_(keywords) {
+  const escaped = keywords.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(VN_WORD_L + '(?:' + escaped.join('|') + ')' + VN_WORD_R, 'i');
+}
+
+// Bảng quy tắc phân loại CHI tĩnh theo tầng ưu tiên rõ ràng (khởi tạo 1 lần duy nhất)
 const EXPENSE_RULES_STATIC = [
-  ['Ăn uống', /ăn|cơm|phở|bún|mì|trưa|sáng|tối|nhà hàng|quán|đồ ăn|food|bánh|lẩu|nướng/i],
-  ['Cà phê & đồ uống', /cà phê|cafe|trà sữa|nước uống|bia|đồ uống|sinh tố|nước ép/i],
-  ['Di chuyển', /xăng|grab|taxi|be\b|go\b|xe|ship|gửi xe|vé xe|bus|xe buýt|bảo dưỡng/i],
-  ['Nhà ở', /thuê nhà|tiền nhà|tiền phòng|điện|nước sinh hoạt|internet|wifi|phòng trọ|phòng|nội thất/i],
-  ['Hóa đơn', /hóa đơn|điện thoại|điện|nước|internet|wifi|cước|nạp tiền/i],
-  ['Sức khỏe', /thuốc|khám|bệnh viện|y tế|nha khoa|vitamin|bác sĩ/i],
-  ['Mua sắm', /mua sắm|shopee|lazada|tiki|quần áo|giày|túi|mỹ phẩm|đồ dùng/i],
-  ['Học tập', /học|sách|khóa học|course|học phí|đào tạo/i],
-  ['Giải trí', /giải trí|phim|game|netflix|spotify|du lịch|karaoke/i],
-  ['Gia đình', /gia đình|bố|mẹ|ba|má|con|vợ|chồng|em|anh|chị/i],
-  ['Đầu tư', /đầu tư|cổ phiếu|chứng khoán|quỹ|crypto/i],
-  ['Quà tặng', /quà|sinh nhật|cưới|mừng/i]
+  // Tầng 1: Ngữ cảnh gia đình (ưu tiên cao hơn Mua sắm / Hóa đơn: "mua đồng hồ cho mẹ", "nạp đt cho bố")
+  ['Gia đình', buildWordRegex_([
+    'gia đình', 'bố', 'mẹ', 'ba mẹ', 'bố mẹ', 'ông bà', 'vợ', 'chồng', 'con cái',
+    'cho bố', 'cho mẹ', 'cho ba', 'cho má', 'cho vợ', 'cho chồng', 'cho con',
+    'gửi bố', 'gửi mẹ', 'biếu bố', 'biếu mẹ'
+  ])],
+  // Tầng 2: Nợ & Cho vay (ưu tiên trước Quà tặng để "cho vay/cho mượn" không dính "cho <tên>")
+  ['Nợ & Cho vay', buildWordRegex_([
+    'trả nợ', 'nợ', 'cho vay', 'cho mượn', 'vay', 'mượn', 'trả góp'
+  ])],
+  // Tầng 3: Dịch vụ số & Phần mềm / Công nghệ
+  ['Dịch vụ số', buildWordRegex_([
+    'gemini', 'gemini pro', 'chatgpt', 'gpt', 'claude', 'copilot', 'cursor',
+    'ytb', 'youtube', 'netflix', 'spotify', 'icloud', 'google one', 'gg one',
+    'gg plus', 'g1', 'vpn', 'vps', 'host', 'hosting', 'domain', 'tên miền',
+    'server', 'api', 'canva', 'capcut', 'zoom', 'notion', 'github',
+    'microsoft 365', 'office 365', 'dropbox', 'cloud', 'app store', 'ch play'
+  ])],
+  // Tầng 4: Hóa đơn tiện ích định kỳ cụ thể (không bắt từ "nước" đơn lẻ)
+  ['Hóa đơn', buildWordRegex_([
+    'hóa đơn', 'tiền điện', 'hóa đơn điện', 'tiền nước', 'hóa đơn nước', 'nước sinh hoạt',
+    'wifi', 'internet', 'tiền mạng', 'cước mạng', 'mua gas', 'đổi gas', 'tiền gas',
+    'bình gas', 'gas', 'cước', 'nạp đt', 'nạp tiền đt', 'nạp thẻ', 'thẻ cào',
+    'điện thoại', 'tiền đt', '4g', '5g', 'truyền hình', 'phí dịch vụ', 'phí quản lý', 'tiền rác'
+  ])],
+  // Tầng 5: Di chuyển
+  ['Di chuyển', buildWordRegex_([
+    'đổ xăng', 'xăng', 'đổ dầu', 'rửa xe', 'đồ rửa xe', 'sửa xe', 'thay nhớt',
+    'bảo dưỡng', 'gửi xe', 'vé xe', 'grab', 'taxi', 'be', 'xanh sm', 'gojek',
+    'xe ôm', 'bus', 'xe buýt', 'tàu', 'vé tàu', 'vé máy bay', 'máy bay',
+    'cầu đường', 'phí đường', 'lốp xe', 'xăm xe', 'xe'
+  ])],
+  // Tầng 6: Sức khỏe
+  ['Sức khỏe', buildWordRegex_([
+    'thuốc', 'mua thuốc', 'thuốc ngậm', 'c sủi', 'vitamin', 'thực phẩm chức năng',
+    'khám', 'khám bệnh', 'bệnh viện', 'phòng khám', 'nha khoa', 'bác sĩ', 'y tế',
+    'xét nghiệm', 'dán vết thương', 'băng cá nhân', 'băng gạc', 'khẩu trang',
+    'bảo hiểm y tế', 'gym', 'thể thao', 'cầu lông', 'bóng đá'
+  ])],
+  // Tầng 7: Chăm sóc cá nhân
+  ['Chăm sóc cá nhân', buildWordRegex_([
+    'cắt tóc', 'gội đầu', 'làm tóc', 'nhuộm tóc', 'chăm sóc da', 'skincare',
+    'spa', 'mỹ phẩm', 'sữa rửa mặt', 'kem chống nắng', 'tẩy trang', 'toner',
+    'serum', 'kem dưỡng', 'son', 'nước hoa', 'dầu gội', 'sữa tắm',
+    'lăn khử mùi', 'dao cạo', 'làm móng', 'nail'
+  ])],
+  // Tầng 8: Cà phê & đồ uống (đặt trước Ăn uống để "cafe + kẹo", "mời nước" vào đúng nhóm)
+  ['Cà phê & đồ uống', buildWordRegex_([
+    'cà phê', 'cafe', 'cf', 'trà sữa', 'trà đá', 'trà chanh', 'trà đào', 'matcha',
+    'sinh tố', 'nước ép', 'nước mía', 'nước ngọt', 'nước suối', 'mời nước',
+    'uống nước', 'nước uống', 'đồ uống', 'bia', 'rượu', 'nhậu',
+    'highlands', 'phúc long', 'katinat', 'starbucks', 'trà'
+  ])],
+  // Tầng 9: Ăn uống
+  ['Ăn uống', buildWordRegex_([
+    'ăn', 'cơm', 'phở', 'bún', 'mì', 'miến', 'hủ tiếu', 'cháo', 'xôi',
+    'bánh', 'bánh mì', 'bánh tiêu', 'xúc xích', 'vịt quay', 'gà rán', 'gà',
+    'thịt', 'cá', 'tôm', 'rau', 'trứng', 'sữa', 'kẹo', 'bim bim', 'snack',
+    'trái cây', 'hoa quả', 'lẩu', 'nướng', 'buffet', 'pizza', 'burger', 'sushi',
+    'liên hoan', 'quán ăn', 'nhà hàng', 'đồ ăn', 'food', 'đi chợ', 'chợ',
+    'siêu thị', 'bữa sáng', 'bữa trưa', 'bữa tối', 'ăn sáng', 'ăn trưa', 'ăn tối',
+    'ăn vặt', 'ăn vjawt'
+  ])],
+  // Tầng 10: Nhà ở & đồ gia dụng sinh hoạt
+  ['Nhà ở', buildWordRegex_([
+    'thuê nhà', 'tiền nhà', 'tiền phòng', 'phòng trọ', 'sửa nhà', 'nội thất',
+    'vòi nước', 'bóng đèn', 'ổ cắm', 'dây điện', 'đồ gia dụng', 'gia dụng',
+    'nước xả vải', 'nước giặt', 'bột giặt', 'nước rửa chén', 'nước lau sàn',
+    'tinh dầu', 'lọ đựng tinh dầu', 'giấy vệ sinh', 'khăn giấy', 'chổi',
+    'thùng rác', 'chăn ga', 'gối'
+  ])],
+  // Tầng 11: Giải trí
+  ['Giải trí', buildWordRegex_([
+    'giải trí', 'vietlot', 'vietlott', 'vé số', 'xổ số', 'phim', 'rạp phim',
+    'cgv', 'lotte cinema', 'game', 'nạp game', 'donate', 'steam', 'du lịch',
+    'karaoke', 'bida', 'bi-a', 'bowling', 'concert', 'vé xem', 'tham quan'
+  ])],
+  // Tầng 12: Quà tặng & Hiếu hỉ / Cỗ bàn (bao gồm mẫu "Cho <tên>")
+  ['Quà tặng', buildWordRegex_([
+    'quà', 'tặng', 'sinh nhật', 'cưới', 'đám cưới', 'mừng', 'mừng cưới',
+    'phong bì', 'hiếu hỉ', 'đám giỗ', 'cỗ', 'đồ cỗ', 'đi cỗ', 'lì xì',
+    'biếu', 'hoa tươi'
+  ])],
+  ['Quà tặng', /^cho\s+[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF]+$/i],
+  // Tầng 13: Mua sắm
+  ['Mua sắm', buildWordRegex_([
+    'mua sắm', 'shopee', 'lazada', 'tiki', 'tiktok shop', 'quần áo', 'quần',
+    'áo', 'áo mưa', 'váy', 'giày', 'dép', 'tất', 'vớ', 'túi', 'balo', 'ví',
+    'đồng hồ', 'dây đồng hồ', 'dán đồng hồ', 'dây đeo', 'kính', 'mũ', 'nón',
+    'phụ kiện', 'tai nghe', 'sạc', 'cáp', 'ốp lưng', 'chuột', 'bàn phím',
+    'màn hình', 'tắm chó mèo', 'chó mèo', 'thú cưng', 'cát mèo', 'hạt mèo', 'đồ dùng'
+  ])],
+  // Tầng 14: Học tập
+  ['Học tập', buildWordRegex_([
+    'học', 'học phí', 'khóa học', 'course', 'sách', 'vở', 'bút',
+    'văn phòng phẩm', 'đào tạo', 'chứng chỉ', 'lệ phí thi'
+  ])],
+  // Tầng 15: Đầu tư
+  ['Đầu tư', buildWordRegex_([
+    'đầu tư', 'cổ phiếu', 'chứng khoán', 'quỹ', 'crypto', 'bitcoin', 'vàng',
+    'tiết kiệm', 'gửi tiết kiệm'
+  ])]
 ];
 
+// Bảng quy tắc phân loại THU tĩnh
+const INCOME_RULES_STATIC = [
+  ['Lương', buildWordRegex_(['lương', 'salary', 'payroll', 'ứng lương'])],
+  ['Thưởng', buildWordRegex_(['thưởng', 'bonus', 'hoa hồng', 'commission', 'lì xì'])],
+  ['Thu nợ & Hoàn tiền', buildWordRegex_([
+    'trả', 'trả nợ', 'trả tiền', 'thu nợ', 'hoàn tiền', 'refund', 'cashback',
+    'share tiền', 'chia tiền'
+  ])],
+  ['Đầu tư', buildWordRegex_(['lãi', 'tiết kiệm', 'cổ tức', 'đầu tư', 'chứng khoán', 'crypto'])]
+];
+
+const LEARNED_RULES_PROP = 'learnedCategoryRules';
+const MAX_LEARNED_RULES = 200;
+
+function normalizeNoteKey_(note, type) {
+  const clean = String(note || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return clean ? (type === 'Thu' ? 'Thu' : 'Chi') + ':' + clean : '';
+}
+
+function getLearnedCategoryRules_() {
+  try {
+    const raw = PropertiesService.getDocumentProperties().getProperty(LEARNED_RULES_PROP);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object') ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveLearnedCategoryRule_(note, type, category) {
+  const key = normalizeNoteKey_(note, type);
+  const cat = String(category || '').trim();
+  if (!key || !cat) return;
+
+  const map = getLearnedCategoryRules_();
+  delete map[key]; // Đưa key mới sửa lên cuối để giữ thứ tự LRU
+  map[key] = cat;
+
+  const keys = Object.keys(map);
+  if (keys.length > MAX_LEARNED_RULES) {
+    for (let i = 0; i < keys.length - MAX_LEARNED_RULES; i++) {
+      delete map[keys[i]];
+    }
+  }
+
+  try {
+    PropertiesService.getDocumentProperties().setProperty(LEARNED_RULES_PROP, JSON.stringify(map));
+  } catch (e) {
+    // Bỏ qua nếu vượt quota PropertiesService
+  }
+}
+
 /**
- * Tự động phân loại danh mục (tối ưu hiệu năng, dùng regex tĩnh)
+ * Nhận diện các trường hợp bị phân loại sai do quy tắc cũ (khớp chuỗi con hoặc từ khóa "nước"/"điện" quá rộng)
  */
-function detectCategory_(note, type) {
-  const text = String(note || '').toLowerCase();
+function isLegacyMisclassified_(oldCategory, note, type) {
+  if (!oldCategory || oldCategory === 'Khác' || oldCategory === 'Thu nhập khác') return true;
+  if (type === 'Thu') return false;
 
-  if (type === 'Thu') {
-    if (/lương|salary|payroll/i.test(text)) return 'Lương';
-    if (/thưởng|bonus/i.test(text)) return 'Thưởng';
-    if (/bán|sale|bán hàng|freelance|dự án/i.test(text)) return 'Thu nhập khác';
-    if (/lãi|tiết kiệm|cổ tức|đầu tư/i.test(text)) return 'Đầu tư';
-    return 'Thu nhập khác';
+  const t = String(note || '').toLowerCase();
+  if (oldCategory === 'Ăn uống' && /xăng/i.test(t)) return true;
+  if (oldCategory === 'Gia đình' && /gemini/i.test(t)) return true;
+  if (oldCategory === 'Hóa đơn' && /mời nước|xúc xích|xả vải|vòi nước/i.test(t)) return true;
+  if (oldCategory === 'Nhà ở' && /tiền điện|wifi/i.test(t)) return true;
+  return false;
+}
+
+/**
+ * Tự động phân loại danh mục theo thứ tự: Thói quen đã học -> Quy tắc ranh giới từ chuẩn tiếng Việt
+ */
+function detectCategory_(note, type, learnedMap) {
+  const text = String(note || '').trim();
+  if (!text) return type === 'Thu' ? 'Thu nhập khác' : 'Khác';
+
+  const map = learnedMap || getLearnedCategoryRules_();
+  const learnedKey = normalizeNoteKey_(text, type);
+  if (learnedKey && map[learnedKey]) {
+    return map[learnedKey];
   }
 
-  for (let i = 0; i < EXPENSE_RULES_STATIC.length; i++) {
-    if (EXPENSE_RULES_STATIC[i][1].test(text)) return EXPENSE_RULES_STATIC[i][0];
+  const rules = type === 'Thu' ? INCOME_RULES_STATIC : EXPENSE_RULES_STATIC;
+  for (let i = 0; i < rules.length; i++) {
+    if (rules[i][1].test(text)) return rules[i][0];
   }
 
-  return 'Khác';
+  return type === 'Thu' ? 'Thu nhập khác' : 'Khác';
+}
+
+/**
+ * Phân loại lại thông minh: chỉ cập nhật các dòng ở mục "Khác"/"Thu nhập khác"/trống
+ * hoặc có dấu hiệu bị sai quy tắc cũ, bảo toàn các giao dịch người dùng đã sửa tay.
+ */
+function recategorizeAllTransactions() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {
+    throw new Error('Hệ thống đang bận, thử lại sau ít giây.');
+  }
+
+  try {
+    const sheet = getOrCreateSheet_();
+    const lastRow = sheet.getLastRow();
+    if (lastRow < 2) {
+      return { updated: 0, total: 0 };
+    }
+
+    const total = lastRow - 1;
+    const learnedMap = getLearnedCategoryRules_();
+    // Đọc 4 cột liên tiếp: Loại (C), Số tiền (D), Danh mục (E), Nội dung (F)
+    const range = sheet.getRange(2, 3, total, 4);
+    const values = range.getValues();
+    const newCategories = [];
+    let updated = 0;
+
+    for (let i = 0; i < values.length; i++) {
+      const type = String(values[i][0] || 'Chi').trim();
+      const oldCategory = String(values[i][2] || '').trim();
+      const note = String(values[i][3] || '').trim();
+
+      if (isLegacyMisclassified_(oldCategory, note, type)) {
+        const nextCategory = detectCategory_(note, type, learnedMap);
+        if (nextCategory !== oldCategory) {
+          updated++;
+        }
+        newCategories.push([nextCategory]);
+      } else {
+        newCategories.push([oldCategory]);
+      }
+    }
+
+    if (updated > 0) {
+      // Chỉ ghi đè duy nhất cột Danh mục (Cột E = cột 5)
+      sheet.getRange(2, 5, total, 1).setValues(newCategories);
+      SpreadsheetApp.flush();
+    }
+
+    return { updated: updated, total: total };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ============================================================
@@ -686,6 +906,9 @@ function updateTransaction(id, updates) {
         sheet.getRange(row, 4).setValue(newAmount);
       }
 
+      const oldCategory = String(currentRow[4] || '').trim();
+      const oldNote = String(currentRow[5] || '').trim();
+
       if (updates.category) {
         sheet.getRange(row, 5).setValue(String(updates.category).trim());
       }
@@ -697,6 +920,13 @@ function updateTransaction(id, updates) {
       }
 
       const newType = (updates.type === 'Thu' || updates.type === 'Chi') ? updates.type : oldType;
+      const finalCategory = updates.category ? String(updates.category).trim() : oldCategory;
+      const finalNote = updates.note !== undefined ? String(updates.note).trim() : oldNote;
+
+      // Tự động học thói quen nếu người dùng đổi danh mục bằng tay
+      if (updates.category && finalCategory && finalCategory !== oldCategory && finalNote) {
+        saveLearnedCategoryRule_(finalNote, newType, finalCategory);
+      }
 
       if (oldType === newType) {
         adjustMetaTotals_(oldType, newAmount - oldAmount);

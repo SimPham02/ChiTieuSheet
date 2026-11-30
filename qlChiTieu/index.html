@@ -524,7 +524,11 @@
       gap: 10px;
       align-items: center;
       padding: 8px 6px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: background .14s;
     }
+    .cat-row:hover { background: var(--cell); }
     .cat-bar {
       height: 6px;
       background: var(--cell);
@@ -796,6 +800,7 @@
         <button type="button" class="view-tab" id="tabList" onclick="switchView('list')">☰ Danh sách</button>
         <button type="button" class="view-tab" id="tabStats" onclick="switchView('stats')">📊 Thống kê</button>
       </div>
+      <button type="button" class="nav-icon-btn" id="recatBtn" onclick="recategorizeAll()" title="Phân loại lại danh mục toàn bộ giao dịch">🏷️</button>
       <button type="button" class="nav-icon-btn" onclick="exportCsv()" title="Xuất file CSV">⬇</button>
     </div>
   </div>
@@ -908,23 +913,32 @@ const CATEGORY_MAP = {
   'Ăn uống': { icon: '🍜', color: '#f97316' },
   'Cà phê & đồ uống': { icon: '☕', color: '#d97706' },
   'Di chuyển': { icon: '🚗', color: '#3b82f6' },
-  'Nhà ở': { icon: '🏠', color: '#22c55e' },
   'Hóa đơn': { icon: '🧾', color: '#ef4444' },
-  'Sức khỏe': { icon: '💊', color: '#ec4899' },
+  'Nhà ở': { icon: '🏠', color: '#22c55e' },
   'Mua sắm': { icon: '🛍️', color: '#a855f7' },
-  'Học tập': { icon: '📚', color: '#06b6d4' },
+  'Sức khỏe': { icon: '💊', color: '#ec4899' },
+  'Chăm sóc cá nhân': { icon: '💈', color: '#f472b6' },
+  'Dịch vụ số': { icon: '💻', color: '#38bdf8' },
   'Giải trí': { icon: '🎮', color: '#eab308' },
   'Gia đình': { icon: '👨‍👩‍👧', color: '#6366f1' },
-  'Đầu tư': { icon: '📈', color: '#10b981' },
   'Quà tặng': { icon: '🎁', color: '#f43f5e' },
+  'Nợ & Cho vay': { icon: '🤝', color: '#fb7185' },
+  'Học tập': { icon: '📚', color: '#06b6d4' },
+  'Đầu tư': { icon: '📈', color: '#10b981' },
+  'Khác': { icon: '💸', color: '#94a3b8' },
   'Lương': { icon: '💰', color: '#10b981' },
   'Thưởng': { icon: '🎉', color: '#f59e0b' },
-  'Thu nhập khác': { icon: '💵', color: '#34d399' },
-  'Khác': { icon: '💸', color: '#94a3b8' }
+  'Thu nợ & Hoàn tiền': { icon: '🔄', color: '#2dd4bf' },
+  'Thu nhập khác': { icon: '💵', color: '#34d399' }
 };
 
-const EXPENSE_CATEGORIES = ['Ăn uống','Cà phê & đồ uống','Di chuyển','Nhà ở','Hóa đơn','Sức khỏe','Mua sắm','Học tập','Giải trí','Gia đình','Đầu tư','Quà tặng','Khác'];
-const INCOME_CATEGORIES = ['Lương','Thưởng','Thu nhập khác','Đầu tư'];
+const EXPENSE_CATEGORIES = [
+  'Ăn uống', 'Cà phê & đồ uống', 'Di chuyển', 'Hóa đơn', 'Nhà ở',
+  'Mua sắm', 'Sức khỏe', 'Chăm sóc cá nhân', 'Dịch vụ số', 'Giải trí',
+  'Gia đình', 'Quà tặng', 'Nợ & Cho vay', 'Học tập', 'Đầu tư', 'Khác'
+];
+const INCOME_CATEGORIES = ['Lương', 'Thưởng', 'Thu nợ & Hoàn tiền', 'Đầu tư', 'Thu nhập khác'];
+const CATEGORY_ORDER = [...new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES])];
 const WEEKDAYS_FULL = ['Chủ nhật','Thứ hai','Thứ ba','Thứ tư','Thứ năm','Thứ sáu','Thứ bảy'];
 
 const NF = new Intl.NumberFormat('vi-VN');
@@ -1240,7 +1254,15 @@ function renderTxRowHtml(item) {
 function populateCategoryFilter() {
   const select = document.getElementById('categorySelect');
   const current = select.value;
-  const cats = [...new Set(monthTransactions.map(t => t.category).filter(Boolean))];
+  const cats = [...new Set(monthTransactions.map(t => t.category).filter(Boolean))]
+    .sort((a, b) => {
+      const ia = CATEGORY_ORDER.indexOf(a);
+      const ib = CATEGORY_ORDER.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b, 'vi');
+    });
   select.innerHTML = '<option value="">Tất cả danh mục</option>' +
     cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
   if (cats.includes(current)) select.value = current;
@@ -1290,7 +1312,7 @@ function renderStatsView(income, expense) {
       const pct = Math.max(4, Math.round((amt / topVal) * 100));
       const share = expense > 0 ? Math.round((amt / expense) * 100) : 0;
       return `
-        <div class="cat-row">
+        <div class="cat-row" data-cat="${escapeHtml(cat)}" title="Bấm để xem giao dịch mục ${escapeHtml(cat)}">
           <div class="tx-icon" style="background:${info.color}22;color:${info.color}">${info.icon}</div>
           <div>
             <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700">
@@ -1362,7 +1384,14 @@ function openEditModal(id) {
   setEditType(item.type === 'Thu' ? 'Thu' : 'Chi');
   document.getElementById('editAmount').value = item.amount;
   document.getElementById('editNote').value = item.note;
-  document.getElementById('editCategory').value = item.category;
+  const catSelect = document.getElementById('editCategory');
+  if (item.category && !Array.from(catSelect.options).some(o => o.value === item.category)) {
+    const opt = document.createElement('option');
+    opt.value = item.category;
+    opt.textContent = item.category;
+    catSelect.appendChild(opt);
+  }
+  catSelect.value = item.category || (item.type === 'Thu' ? 'Thu nhập khác' : 'Khác');
   document.getElementById('editModal').classList.add('show');
   document.getElementById('editAmount').focus();
 }
@@ -1407,6 +1436,37 @@ function saveEdit() {
       showToast(err.message || 'Lỗi cập nhật', true);
     })
     .updateTransaction(id, { type: editingType, amount: Math.round(amount), category, note });
+}
+
+function recategorizeAll() {
+  const btn = document.getElementById('recatBtn');
+  if (!btn || btn.disabled) return;
+  if (!confirm('Phân loại lại các giao dịch ở mục "Khác" hoặc bị lỗi quy tắc cũ? (Các giao dịch bạn đã sửa tay sẽ được giữ nguyên)')) {
+    return;
+  }
+
+  btn.disabled = true;
+  btn.classList.add('spinning');
+  showToast('Đang phân loại lại danh mục...');
+
+  google.script.run
+    .withSuccessHandler(res => {
+      btn.disabled = false;
+      btn.classList.remove('spinning');
+      monthCache = Object.create(null);
+      loadMonthData(true);
+      const updated = res ? res.updated : 0;
+      const total = res ? res.total : 0;
+      showToast(updated > 0
+        ? `Đã phân loại lại ${updated}/${total} giao dịch`
+        : `Tất cả ${total} giao dịch đã đúng danh mục`);
+    })
+    .withFailureHandler(err => {
+      btn.disabled = false;
+      btn.classList.remove('spinning');
+      showToast(err.message || 'Lỗi khi phân loại lại danh mục', true);
+    })
+    .recategorizeAllTransactions();
 }
 
 function exportCsv() {
@@ -1477,6 +1537,22 @@ function handleTxListClick(e) {
 
 document.getElementById('selectedDayList').addEventListener('click', handleTxListClick);
 document.getElementById('fullMonthList').addEventListener('click', handleTxListClick);
+document.getElementById('categoryBreakdown').addEventListener('click', e => {
+  const row = e.target.closest('.cat-row[data-cat]');
+  if (!row) return;
+  const cat = row.dataset.cat;
+  const select = document.getElementById('categorySelect');
+  if (select) {
+    if (!Array.from(select.options).some(o => o.value === cat)) {
+      const opt = document.createElement('option');
+      opt.value = cat;
+      opt.textContent = cat;
+      select.appendChild(opt);
+    }
+    select.value = cat;
+  }
+  switchView('list');
+});
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && document.getElementById('editModal').classList.contains('show')) {
