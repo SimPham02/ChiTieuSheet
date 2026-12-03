@@ -289,6 +289,7 @@
       position: relative;
       overflow: hidden;
       user-select: none;
+      touch-action: manipulation;
       min-width: 0;
     }
     .cal-cell:hover {
@@ -404,6 +405,12 @@
       align-items: center;
       gap: 8px;
     }
+    .detail-header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
     .detail-badges {
       display: flex;
       gap: 12px;
@@ -412,6 +419,22 @@
     }
     .detail-badges .in { color: var(--green); }
     .detail-badges .out { color: var(--red); }
+    .detail-add-btn {
+      background: var(--primary-glow);
+      border: 1px solid rgba(59, 130, 246, 0.35);
+      color: #60a5fa;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 5px 11px;
+      border-radius: 8px;
+      white-space: nowrap;
+      transition: background .15s, color .15s, border-color .15s;
+    }
+    .detail-add-btn:hover {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #fff;
+    }
 
     /* ===== DANH SÁCH GIAO DỊCH ===== */
     .tx-row {
@@ -589,6 +612,7 @@
     .field { margin-bottom: 12px; }
     .field label { display: block; font-size: 11.5px; color: var(--muted-light); font-weight: 700; margin-bottom: 6px; }
     .field .input-field { width: 100%; }
+    .field-hint { font-size: 11.5px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
     .type-switch { display: flex; gap: 8px; }
     .type-opt {
       flex: 1;
@@ -826,7 +850,10 @@
         <div class="detail-title">
           <span id="selectedDayTitle">Chi tiết ngày</span>
         </div>
-        <div class="detail-badges" id="selectedDayTotals"></div>
+        <div class="detail-header-right">
+          <div class="detail-badges" id="selectedDayTotals"></div>
+          <button type="button" class="detail-add-btn" onclick="openAddModal(selectedDateKey)" title="Thêm giao dịch cho ngày này">+ Thêm</button>
+        </div>
       </div>
       <div id="selectedDayList"></div>
     </div>
@@ -904,6 +931,27 @@
   </form>
 </div>
 
+<!-- MODAL THÊM GIAO DỊCH THEO NGÀY TUỲ CHỌN -->
+<div class="modal-overlay" id="addModal" onclick="if(event.target.id==='addModal') closeAddModal()">
+  <form class="modal" onsubmit="event.preventDefault(); submitAddModal();">
+    <div class="modal-title">Thêm giao dịch</div>
+    <div class="field">
+      <label for="addDate">Ngày giao dịch</label>
+      <input type="date" id="addDate" class="input-field" required>
+    </div>
+    <div class="field">
+      <label for="addQuickInput">Nội dung &amp; số tiền</label>
+      <input type="text" id="addQuickInput" class="input-field" autocomplete="off"
+             placeholder="VD: 50k ăn sáng, 120k grab, thu 2tr..." required>
+      <div class="field-hint">Tự động nhận diện Thu/Chi, số tiền và danh mục.</div>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn-secondary" onclick="closeAddModal()">Hủy</button>
+      <button type="submit" id="saveAddBtn" class="btn-primary">+ Lưu giao dịch</button>
+    </div>
+  </form>
+</div>
+
 <div id="toast" class="toast"></div>
 
 <script>
@@ -955,6 +1003,8 @@ let activeRequestId = 0;
 let editingId = null;
 let editingType = 'Chi';
 let toastTimer = null;
+let lastCalTapKey = null;
+let lastCalTapTime = 0;
 
 function toDateKey(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -1179,7 +1229,8 @@ function renderCalendarGrid() {
       <div class="${classes.join(' ')}"
            data-date-key="${key}"
            data-year="${cellDate.getFullYear()}"
-           data-month="${cellDate.getMonth()}">
+           data-month="${cellDate.getMonth()}"
+           title="Bấm để xem · Ấn 2 lần để thêm giao dịch">
         <div class="cell-top">
           <span class="day-num">${cellDate.getDate()}</span>
           ${data && data.count > 1 ? `<span class="cell-count">${data.count} mục</span>` : ''}
@@ -1218,7 +1269,7 @@ function renderSelectedDayDetail() {
 
   const container = document.getElementById('selectedDayList');
   if (!list.length) {
-    container.innerHTML = '<div class="empty">Chưa có giao dịch nào trong ngày này.</div>';
+    container.innerHTML = '<div class="empty">Chưa có giao dịch nào trong ngày này. Ấn 2 lần vào ngày trên lịch hoặc bấm "+ Thêm" để tạo mới.</div>';
     return;
   }
   container.innerHTML = list.map(renderTxRowHtml).join('');
@@ -1401,6 +1452,81 @@ function closeEditModal() {
   editingId = null;
 }
 
+function openAddModal(dateKey) {
+  const dateInput = document.getElementById('addDate');
+  const textInput = document.getElementById('addQuickInput');
+  const saveBtn = document.getElementById('saveAddBtn');
+
+  dateInput.value = dateKey || selectedDateKey || toDateKey(new Date());
+  textInput.value = '';
+  dateInput.disabled = false;
+  textInput.disabled = false;
+  saveBtn.disabled = false;
+  saveBtn.textContent = '+ Lưu giao dịch';
+
+  document.getElementById('addModal').classList.add('show');
+  textInput.focus();
+}
+
+function closeAddModal() {
+  document.getElementById('addModal').classList.remove('show');
+}
+
+function submitAddModal() {
+  const dateInput = document.getElementById('addDate');
+  const textInput = document.getElementById('addQuickInput');
+  const saveBtn = document.getElementById('saveAddBtn');
+  if (saveBtn.disabled) return;
+
+  const dateStr = (dateInput.value || '').trim();
+  const text = (textInput.value || '').trim();
+
+  if (!dateStr) return showToast('Vui lòng chọn ngày giao dịch', true);
+  if (!text) return showToast('Vui lòng nhập nội dung giao dịch', true);
+
+  dateInput.disabled = true;
+  textInput.disabled = true;
+  saveBtn.disabled = true;
+  saveBtn.textContent = 'Đang lưu...';
+
+  google.script.run
+    .withSuccessHandler(res => {
+      dateInput.disabled = false;
+      textInput.disabled = false;
+      saveBtn.disabled = false;
+      saveBtn.textContent = '+ Lưu giao dịch';
+
+      const d = new Date(res.timestamp);
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const yyyy = d.getFullYear();
+      const key = `${yyyy}-${d.getMonth()}`;
+
+      closeAddModal();
+      showToast(`Đã lưu (${dd}/${mm}/${yyyy}): ${res.type} ${formatMoney(res.amount)} (${res.category})`);
+
+      if (yyyy === viewYear && d.getMonth() === viewMonth) {
+        monthTransactions = [...monthTransactions, res];
+        monthCache[key] = monthTransactions;
+        selectedDateKey = toDateKey(d);
+        populateCategoryFilter();
+        renderAll();
+      } else {
+        delete monthCache[key];
+      }
+      loadBalance();
+    })
+    .withFailureHandler(err => {
+      dateInput.disabled = false;
+      textInput.disabled = false;
+      saveBtn.disabled = false;
+      saveBtn.textContent = '+ Lưu giao dịch';
+      showToast(err.message || 'Không thể lưu giao dịch', true);
+      textInput.focus();
+    })
+    .addTransaction(text, dateStr);
+}
+
 function saveEdit() {
   if (!editingId) return;
   const saveBtn = document.getElementById('saveEditBtn');
@@ -1511,15 +1637,36 @@ document.getElementById('calendarGrid').addEventListener('click', e => {
   const key = cell.dataset.dateKey;
   const y = Number(cell.dataset.year);
   const m = Number(cell.dataset.month);
+  const now = Date.now();
+  const isDoubleTap = (key === lastCalTapKey && (now - lastCalTapTime) <= 400);
+
+  if (isDoubleTap) {
+    lastCalTapKey = null;
+    lastCalTapTime = 0;
+  } else {
+    lastCalTapKey = key;
+    lastCalTapTime = now;
+  }
+
   selectedDateKey = key;
   if (y !== viewYear || m !== viewMonth) {
     viewYear = y;
     viewMonth = m;
     loadMonthData(false);
+    if (isDoubleTap) openAddModal(key);
     return;
   }
-  renderCalendarGrid();
+
+  // Chỉ đổi class .selected trên DOM thay vì render lại toàn bộ lưới để giữ mượt tương tác ấn 2 lần
+  const grid = document.getElementById('calendarGrid');
+  const prev = grid.querySelector('.cal-cell.selected');
+  if (prev && prev !== cell) prev.classList.remove('selected');
+  cell.classList.add('selected');
   renderSelectedDayDetail();
+
+  if (isDoubleTap) {
+    openAddModal(key);
+  }
 });
 
 function handleTxListClick(e) {
@@ -1555,8 +1702,12 @@ document.getElementById('categoryBreakdown').addEventListener('click', e => {
 });
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && document.getElementById('editModal').classList.contains('show')) {
-    closeEditModal();
+  if (e.key === 'Escape') {
+    if (document.getElementById('addModal').classList.contains('show')) {
+      closeAddModal();
+    } else if (document.getElementById('editModal').classList.contains('show')) {
+      closeEditModal();
+    }
   }
 });
 

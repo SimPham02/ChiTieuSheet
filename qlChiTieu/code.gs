@@ -787,12 +787,48 @@ function recategorizeAllTransactions() {
 // TRANSACTION CRUD (THÊM / SỬA / XÓA AN TOÀN)
 // ============================================================
 
-function addTransaction(text) {
+/**
+ * Xác định thời gian giao dịch: mặc định là hiện tại, hoặc ngày tuỳ chọn (YYYY-MM-DD / Date)
+ * Với chuỗi YYYY-MM-DD, giữ đúng ngày theo múi giờ Sheet và ghép giờ hiện tại để sắp xếp tự nhiên.
+ */
+function resolveTransactionDate_(customDate) {
+  const now = new Date();
+  if (customDate === undefined || customDate === null || customDate === '') {
+    return now;
+  }
+
+  const str = String(customDate).trim();
+  if (!str) return now;
+
+  const isoDayMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoDayMatch) {
+    const year = parseInt(isoDayMatch[1], 10);
+    const month = parseInt(isoDayMatch[2], 10);
+    const day = parseInt(isoDayMatch[3], 10);
+    const res = new Date(year, month - 1, day, now.getHours(), now.getMinutes(), now.getSeconds());
+    if (!isNaN(res.getTime()) &&
+        res.getFullYear() === year &&
+        res.getMonth() === month - 1 &&
+        res.getDate() === day) {
+      return res;
+    }
+    throw new Error('Ngày giao dịch không hợp lệ.');
+  }
+
+  const parsed = parseDateSafe_(customDate);
+  if (!parsed) {
+    throw new Error('Ngày giao dịch không hợp lệ.');
+  }
+  return parsed;
+}
+
+function addTransaction(text, customDate) {
   if (!text || !String(text).trim()) {
     throw new Error('Bạn chưa nhập nội dung.');
   }
 
   const parsed = parseInput(text);
+  const txDate = resolveTransactionDate_(customDate);
   const lock = LockService.getScriptLock();
 
   if (!lock.tryLock(10000)) {
@@ -801,12 +837,11 @@ function addTransaction(text) {
 
   try {
     const sheet = getOrCreateSheet_();
-    const now = new Date();
     const id = Utilities.getUuid();
 
     sheet.appendRow([
       id,
-      now,
+      txDate,
       parsed.type,
       parsed.amount,
       parsed.category,
@@ -823,7 +858,7 @@ function addTransaction(text) {
       amount: parsed.amount,
       category: parsed.category,
       note: parsed.note,
-      timestamp: now.toISOString()
+      timestamp: txDate.toISOString()
     };
   } finally {
     lock.releaseLock();
